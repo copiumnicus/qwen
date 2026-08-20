@@ -116,6 +116,7 @@ loop does not use it.
     nanocodex/                vendored fork — see nanocodex/FORK.md
     bin/run-local.sh          backend + shim + agent on one box
     bin/prove-parity.sh       asserts qwen-chat == nanocodex on the wire
+    bin/verify-prompt-source.sh  proves prompts/system.md is the live prompt
     qwen-chat/                REPL over the real agent (links the fork)
     qwen-responses-shim/      the Responses bridge, one binary, container-sized
     bin/serve-llamacpp.sh     bare-metal llama.cpp, 5090-tuned

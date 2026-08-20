@@ -85,3 +85,21 @@ is only the binary's unit-test target. The gate that actually protects this
 repo is `./bin/selftest.sh`, which drives the real binary end to end. If you
 want those tests, add the missing dev-dependencies — that is now a normal edit
 in this tree rather than a patch to rebase.
+
+## Where the system prompt comes from
+
+`crates/nanocodex-oai-api/prompts/system.md`, pulled in by
+`openai/config.rs:5` as `include_str!` and installed by `ModelConfig::default()`
+as `system_prompt`. Every path that builds an agent through `OpenAi::builder`
+gets it: `nanocodex run`, the TUI (which hands the same `AgentArgs` to
+`tui::run`), and `qwen-chat`, which builds a `Nanocodex` directly.
+
+Do not take that on trust after editing it. `./bin/verify-prompt-source.sh`
+stamps a canary into the file, rebuilds both binaries, captures a real request
+from the CLI and from qwen-chat against a recording backend, asserts the canary
+arrived on both, then reverts and rebuilds. It fails loudly if an edit to that
+file is not reaching the wire — which is exactly the failure you cannot see by
+reading source.
+
+`--instructions` replaces this prompt wholesale, including the destructive-action
+rules. Anything passed there carries its own guardrails or loses them.
