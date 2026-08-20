@@ -50,10 +50,10 @@ Verified on a laptop against a stub backend:
   backend's reply, `run.completed`, exit 0, over `responses_https_sse`
 - the shim's Docker image builds (156MB) and serves a turn from the container
 
-**Never run against a real 5090.** Everything about GPU throughput, VRAM fit,
-and the llama.cpp container is from documentation and community benchmarks, not
-measurement on this hardware. Treat the numbers in `RESEARCH.md` as expectations
-to confirm, not facts.
+**Nothing here has ever run against a real 5090.** Everything about
+throughput, VRAM fit, and the llama.cpp container comes from documentation and
+community benchmarks, not measurement. Treat the numbers in `RESEARCH.md` as
+expectations to confirm, not facts.
 
 Also unverified: whether `ghcr.io/ggml-org/llama.cpp:server-cuda` ships `curl`
 for the compose healthcheck (fallback is documented in `deploy/README.md`), and
