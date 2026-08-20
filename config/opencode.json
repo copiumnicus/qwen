@@ -1,0 +1,36 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "llamacpp": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llama.cpp (local)",
+      "options": {
+        "baseURL": "http://127.0.0.1:8001/v1",
+        "apiKey": "local"
+      },
+      "models": {
+        "qwen3.8-27b": {
+          "name": "Qwen3.8-27B abliterated (medium reasoning)",
+          "tools": true,
+          "reasoning": true,
+          "limit": { "context": 131072, "output": 32768 },
+          "options": {
+            "chat_template_kwargs": { "reasoning_effort": "medium" }
+          }
+        },
+        "qwen3.8-27b-fast": {
+          "name": "Qwen3.8-27B abliterated (no reasoning)",
+          "tools": true,
+          "reasoning": false,
+          "limit": { "context": 131072, "output": 32768 },
+          "options": {
+            "chat_template_kwargs": { "reasoning_effort": "none" },
+            "temperature": 0.7,
+            "top_p": 0.8
+          }
+        }
+      }
+    }
+  },
+  "model": "llamacpp/qwen3.8-27b"
+}

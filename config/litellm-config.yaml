@@ -1,0 +1,18 @@
+# LiteLLM proxy: gives llama.cpp a /v1/responses face for Codex-family CLIs.
+# Run:  litellm --config config/litellm-config.yaml --port 4000
+# Then point Codex's base_url at http://127.0.0.1:4000/v1
+#
+# CAVEAT (verify against current LiteLLM docs): the responses->chat_completions
+# bridge for custom openai-compatible api_base endpoints is an opt-in and has
+# been tracked in BerriAI/litellm issues #13130 and #23716. If the flag name
+# below has changed, check `docs.litellm.ai/docs/response_api`.
+
+model_list:
+  - model_name: qwen3.8-27b
+    litellm_params:
+      model: openai/qwen3.8-27b
+      api_base: http://127.0.0.1:8001/v1
+      api_key: local
+
+litellm_settings:
+  enable_responses_api_bridge: true

@@ -1,0 +1,17 @@
+# ~/.codex/config.toml
+# Codex CLI has been Responses-API-only since Jan 2026 (wire_api = "chat" is gone).
+# vLLM serves /v1/responses natively, so this connects with no adapter.
+# For llama.cpp you must put a Responses->ChatCompletions bridge in front
+# (see config/litellm-config.yaml) and point base_url at the bridge instead.
+
+model = "qwen3.8-27b"
+model_provider = "local_vllm"
+model_context_window = 131072
+model_max_output_tokens = 32768
+
+[model_providers.local_vllm]
+name = "Local vLLM (Qwen3.8-27B abliterated)"
+base_url = "http://127.0.0.1:8000/v1"
+env_key = "LOCAL_API_KEY"        # export LOCAL_API_KEY=EMPTY
+wire_api = "responses"
+requires_openai_auth = false

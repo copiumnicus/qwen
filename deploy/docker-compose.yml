@@ -1,0 +1,62 @@
+# Qwen3.8-27B abliterated as a Responses-API backend for Nanocodex.
+#
+# Runs on the 5090 box. Both ports bind to loopback only; reach them from other
+# machines with `tailscale serve` (see deploy/README.md), not by publishing to
+# 0.0.0.0.
+
+services:
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    container_name: qwen-llama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ${MODEL_DIR:?set MODEL_DIR in .env}:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: >
+      --model /models/${MODEL_FILE:-Qwen3.8-27B-Uncensored-Q5_K_M.gguf}
+      --alias ${MODEL_ALIAS:-qwen3.8-27b}
+      --host 0.0.0.0 --port 8001
+      --n-gpu-layers 99
+      --ctx-size ${CTX_SIZE:-131072}
+      --flash-attn on
+      --kv-unified
+      --cache-type-k q8_0 --cache-type-v q8_0
+      --no-context-shift
+      --cache-ram 16384
+      --parallel 1
+      --spec-type draft-mtp --spec-draft-n-max 2
+      --jinja --chat-template-file /models/${CHAT_TEMPLATE:-qwen3.8-fixed.jinja}
+      --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0
+      --presence-penalty 0.0 --repeat-penalty 1.0
+      --metrics
+    healthcheck:
+      # llama-server exposes /health, which reports 503 until weights are resident.
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 180s
+
+  shim:
+    build:
+      context: ../qwen-responses-shim
+    container_name: qwen-shim
+    restart: unless-stopped
+    depends_on:
+      llama:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      SHIM_LISTEN: 0.0.0.0:8787
+      SHIM_BACKEND_URL: http://llama:8001/v1
+      SHIM_MODEL: ${MODEL_ALIAS:-qwen3.8-27b}
+      RUST_LOG: ${RUST_LOG:-qwen_responses_shim=info}

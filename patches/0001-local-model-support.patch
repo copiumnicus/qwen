@@ -1,0 +1,244 @@
+diff --git a/bin/nanocodex/src/config.rs b/bin/nanocodex/src/config.rs
+index 3daba8b..5d42411 100644
+--- a/bin/nanocodex/src/config.rs
++++ b/bin/nanocodex/src/config.rs
+@@ -53,7 +53,15 @@ struct SessionBuild {
+ #[derive(Args)]
+ pub(crate) struct AuthArgs {
+     /// Explicit `OpenAI` API key override.
+-    #[arg(long, value_parser = NonEmptyStringValueParser::new())]
++    ///
++    /// Takes precedence over a discovered ChatGPT credential file, which is
++    /// what a self-hosted backend needs: the local endpoint ignores the value,
++    /// but API-key mode is required for `--model-id`.
++    #[arg(
++        long,
++        env = "NANOCODEX_API_KEY",
++        value_parser = NonEmptyStringValueParser::new()
++    )]
+     api_key: Option<String>,
+ 
+     /// Explicitly use `ChatGPT` authorization from this credential file.
+@@ -132,6 +140,14 @@ pub(crate) struct AgentArgs {
+     #[arg(long, env = "NANOCODEX_MODEL_ID_PREFIX")]
+     model_id_prefix: Option<String>,
+ 
++    /// On-wire model identifier for an OpenAI-compatible Responses backend.
++    ///
++    /// Replaces the identifier sent to the server, for example
++    /// `qwen3.8-27b`, while local model policy still follows `--model`.
++    /// Requires API-key auth and `--responses-transport https`.
++    #[arg(long, env = "NANOCODEX_MODEL_ID")]
++    model_id: Option<String>,
++
+     /// Reasoning execution mode: standard or pro.
+     #[arg(long, env = "OPENAI_REASONING_MODE", default_value_t)]
+     reasoning_mode: ReasoningMode,
+@@ -330,6 +346,9 @@ impl AgentArgs {
+         if let Some(prefix) = self.model_id_prefix.as_deref() {
+             openai = openai.model_id_prefix(prefix);
+         }
++        if let Some(identifier) = self.model_id.as_deref() {
++            openai = openai.model_id_override(identifier);
++        }
+         if mpp_enabled {
+             openai = openai.max_attempts(NonZeroU32::MIN);
+         }
+diff --git a/crates/nanocodex-agent/src/model/run/mod.rs b/crates/nanocodex-agent/src/model/run/mod.rs
+index a560fde..e3f11dd 100644
+--- a/crates/nanocodex-agent/src/model/run/mod.rs
++++ b/crates/nanocodex-agent/src/model/run/mod.rs
+@@ -23,7 +23,7 @@ use nanocodex_oai_api::{
+         EventSink, ManagedSessionState, ModelConfig, ResponsesAttemptFactory,
+         assign_missing_response_item_id, compaction, with_code_mode_tool_names,
+     },
+-    CONTEXT_WINDOW_TOKENS, Model, Prompt, Thinking,
++    Model, Prompt, Thinking, context_window_tokens,
+     events::AgentEventKind,
+     pricing::{ServiceTier, estimate_for_model},
+     responses::{ContentItem, MessageRole, RequestProfile, ResponseItem, ToolDefinition, Usage},
+diff --git a/crates/nanocodex-agent/src/model/run/turn.rs b/crates/nanocodex-agent/src/model/run/turn.rs
+index 05f1041..eb0dfa2 100644
+--- a/crates/nanocodex-agent/src/model/run/turn.rs
++++ b/crates/nanocodex-agent/src/model/run/turn.rs
+@@ -40,7 +40,7 @@ where
+             .previous_response_id()
+             .map(str::to_owned);
+         let auto_compact_token_limit = compaction::auto_compact_token_limit(self.model.as_str())
+-            .unwrap_or(CONTEXT_WINDOW_TOKENS);
++            .unwrap_or_else(context_window_tokens);
+         let compacted = {
+             let compaction = self.perform_compaction(
+                 self.stats.model_calls,
+diff --git a/crates/nanocodex-oai-api/src/lib.rs b/crates/nanocodex-oai-api/src/lib.rs
+index 3c1d8da..129bc8c 100644
+--- a/crates/nanocodex-oai-api/src/lib.rs
++++ b/crates/nanocodex-oai-api/src/lib.rs
+@@ -40,7 +40,7 @@ pub mod tower;
+ #[cfg(feature = "client")]
+ pub mod transport;
+ 
+-use std::{fmt, path::PathBuf, str::FromStr};
++use std::{fmt, path::PathBuf, str::FromStr, sync::OnceLock};
+ 
+ use serde::{Deserialize, Serialize};
+ 
+@@ -195,6 +195,26 @@ impl FromStr for Model {
+ /// Prompt-token budget used by automatic compaction to avoid long-context pricing.
+ pub const CONTEXT_WINDOW_TOKENS: u64 = 272_000;
+ 
++/// Environment override for the effective prompt-token budget.
++pub const CONTEXT_WINDOW_TOKENS_ENV: &str = "NANOCODEX_CONTEXT_WINDOW_TOKENS";
++
++/// Returns the effective prompt-token budget used by automatic compaction.
++///
++/// Defaults to [`CONTEXT_WINDOW_TOKENS`]. A self-hosted backend serving a
++/// smaller window sets [`CONTEXT_WINDOW_TOKENS_ENV`] so compaction runs before
++/// the server rejects an oversized request. The value is read once per process.
++#[must_use]
++pub fn context_window_tokens() -> u64 {
++    static WINDOW: OnceLock<u64> = OnceLock::new();
++    *WINDOW.get_or_init(|| {
++        std::env::var(CONTEXT_WINDOW_TOKENS_ENV)
++            .ok()
++            .and_then(|value| value.trim().parse::<u64>().ok())
++            .filter(|tokens| *tokens > 0)
++            .unwrap_or(CONTEXT_WINDOW_TOKENS)
++    })
++}
++
+ /// User input for one agent turn.
+ ///
+ /// Session policy such as the filesystem workspace belongs to the agent
+diff --git a/crates/nanocodex-oai-api/src/openai/config.rs b/crates/nanocodex-oai-api/src/openai/config.rs
+index 515ce50..dfe7072 100644
+--- a/crates/nanocodex-oai-api/src/openai/config.rs
++++ b/crates/nanocodex-oai-api/src/openai/config.rs
+@@ -20,6 +20,16 @@ pub struct ModelConfig {
+     /// This preserves Nanocodex's closed typed model policy while allowing an
+     /// OpenAI routing gateway to require IDs such as `openai/gpt-5.6-sol`.
+     pub model_id_prefix: Option<Arc<str>>,
++    /// Replaces the on-wire model identifier entirely.
++    ///
++    /// Nanocodex keeps its typed [`Model`] policy for prompts, pricing, and
++    /// compaction while sending a caller-chosen identifier such as
++    /// `qwen3.8-27b` to an OpenAI-compatible Responses endpoint. Combine with
++    /// [`OpenAiBuilder::api_base_url`] and the HTTPS transport to drive a
++    /// self-hosted backend.
++    ///
++    /// [`OpenAiBuilder::api_base_url`]: super::OpenAiBuilder::api_base_url
++    pub model_id_override: Option<Arc<str>>,
+     /// Authentication source resolved for each transport connection.
+     pub auth: OpenAiAuth,
+     /// Reasoning execution mode.
+@@ -50,9 +60,13 @@ pub struct ModelConfig {
+ 
+ impl ModelConfig {
+     pub(crate) fn wire_model_id(&self, model: Model) -> Cow<'static, str> {
+-        match self.model_id_prefix.as_deref() {
+-            Some(prefix) => Cow::Owned(format!("{prefix}/{}", model.as_str())),
++        let identifier = match self.model_id_override.as_deref() {
++            Some(identifier) => Cow::Owned(identifier.to_owned()),
+             None => Cow::Borrowed(model.as_str()),
++        };
++        match self.model_id_prefix.as_deref() {
++            Some(prefix) => Cow::Owned(format!("{prefix}/{identifier}")),
++            None => identifier,
+         }
+     }
+ 
+@@ -80,6 +94,7 @@ impl Default for ModelConfig {
+         Self {
+             model: Model::default(),
+             model_id_prefix: None,
++            model_id_override: None,
+             auth: OpenAiAuth::api_key(String::new()),
+             reasoning_mode: ReasoningMode::default(),
+             thinking: Thinking::default(),
+diff --git a/crates/nanocodex-oai-api/src/openai/mod.rs b/crates/nanocodex-oai-api/src/openai/mod.rs
+index a376a25..8bf8457 100644
+--- a/crates/nanocodex-oai-api/src/openai/mod.rs
++++ b/crates/nanocodex-oai-api/src/openai/mod.rs
+@@ -143,6 +143,21 @@ impl<F> OpenAiBuilder<F> {
+         self
+     }
+ 
++    /// Replaces the on-wire model identifier with a caller-chosen string.
++    ///
++    /// This is the escape hatch for self-hosted, OpenAI-compatible Responses
++    /// endpoints: the typed [`Model`] still selects prompt, pricing, and
++    /// compaction policy, while the wire identifier becomes whatever the
++    /// backend serves, for example `qwen3.8-27b`. [`Self::build`] rejects an
++    /// override outside API-key HTTPS transport, matching
++    /// [`Self::model_id_prefix`].
++    #[must_use]
++    pub fn model_id_override(mut self, identifier: impl Into<String>) -> Self {
++        let identifier = identifier.into();
++        self.config.model_id_override = Some(Arc::from(identifier.trim()));
++        self
++    }
++
+     /// Selects the initial Responses transport policy for new sessions.
+     ///
+     /// [`ResponsesTransport::WebSocket`] prefers a persistent socket. The
+@@ -536,6 +551,27 @@ fn validate(config: &ModelConfig) -> Result<(), OpenAiError> {
+             detail: "the OpenAI API base URL must not be empty",
+         });
+     }
++    if let Some(identifier) = config.model_id_override.as_deref() {
++        if identifier.is_empty()
++            || identifier
++                .chars()
++                .any(|character| character.is_whitespace() || character.is_control())
++        {
++            return Err(OpenAiError::InvalidConfiguration {
++                detail: "the model ID override must be non-empty and free of whitespace",
++            });
++        }
++        if config.auth.mode() != OpenAiAuthMode::ApiKey {
++            return Err(OpenAiError::InvalidConfiguration {
++                detail: "model ID overrides require API-key authentication",
++            });
++        }
++        if !matches!(config.responses_transport, ResponsesTransport::Https) {
++            return Err(OpenAiError::InvalidConfiguration {
++                detail: "model ID overrides require the HTTPS Responses transport",
++            });
++        }
++    }
+     if let Some(prefix) = config.model_id_prefix.as_deref() {
+         if prefix.is_empty()
+             || prefix.starts_with('/')
+diff --git a/crates/nanocodex-oai-api/src/session/compaction.rs b/crates/nanocodex-oai-api/src/session/compaction.rs
+index 3e244b9..9a1a3f4 100644
+--- a/crates/nanocodex-oai-api/src/session/compaction.rs
++++ b/crates/nanocodex-oai-api/src/session/compaction.rs
+@@ -5,8 +5,8 @@ use std::{
+ };
+ 
+ use crate::{
+-    CONTEXT_WINDOW_TOKENS, ContentItem, FunctionOutputBody, FunctionOutputContent, ImageDetail,
+-    ResponseItem, responses::ResponseHistory,
++    ContentItem, FunctionOutputBody, FunctionOutputContent, ImageDetail,
++    ResponseItem, context_window_tokens, responses::ResponseHistory,
+ };
+ #[cfg(not(target_family = "wasm"))]
+ use sha2::{Digest as _, Sha256};
+@@ -66,7 +66,7 @@ static ORIGINAL_IMAGE_ESTIMATE_CACHE: LazyLock<Mutex<OriginalImageEstimateCache>
+ #[must_use]
+ pub fn auto_compact_token_limit(model: &str) -> Option<u64> {
+     matches!(model, "gpt-5.6-sol" | "gpt-5.6-terra" | "gpt-5.6-luna")
+-        .then_some((CONTEXT_WINDOW_TOKENS * 9) / 10)
++        .then_some((context_window_tokens() * 9) / 10)
+ }
+ 
+ #[must_use]
+@@ -85,7 +85,7 @@ pub fn trim_tool_outputs_to_fit_context_window(
+         .fold(0_u64, u64::saturating_add);
+     let mut rewritten_outputs = Vec::new();
+     for item in history.iter_rev() {
+-        if estimated_tokens <= CONTEXT_WINDOW_TOKENS {
++        if estimated_tokens <= context_window_tokens() {
+             break;
+         }
+         let tokens_before = estimate_item_tokens(item);

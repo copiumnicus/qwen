@@ -1,0 +1,11 @@
+# Reconstructed by bin/bootstrap.sh from patches/ — not vendored.
+/nanocodex/
+
+target/
+deploy/.env
+
+# Model weights and templates are fetched, never committed.
+*.gguf
+*.jinja
+
+.DS_Store
