@@ -23,6 +23,9 @@ llama.cpp, and a Docker stack for the 5090 box reachable over Tailscale.
     ./bin/selftest.sh      # proves the whole chain against a fake backend — no
                            # GPU, no model download, ~10 seconds
 
+On the GPU box, where only the backend is needed, skip the slow half with
+`SKIP_NANOCODEX_BUILD=1 ./bin/bootstrap.sh`.
+
 `nanocodex/` is not committed; it is a 75MB third-party tree reconstructed from
 `patches/` at a pinned commit. If you are an agent, read
 [CLAUDE.md](CLAUDE.md) instead of this file — it carries the full context.
@@ -100,3 +103,10 @@ Avoid any heretic-llm build of this model: that tool only edits `o_proj` and
 `down_proj`, which misses `linear_attn.out_proj` across the 48 Gated DeltaNet
 layers — the dominant token path — and such builds still refuse ~97/100 prompts.
 `RESEARCH.md` has the full comparison and the benchmark numbers.
+
+## Provenance
+
+`patches/0001-local-model-support.patch` is a derivative of
+[nanocodex](https://github.com/gakonst/nanocodex), which is MIT OR Apache-2.0.
+`qwen-responses-shim/` is original work released under the same terms, declared
+in its `Cargo.toml`. Nothing here redistributes model weights.

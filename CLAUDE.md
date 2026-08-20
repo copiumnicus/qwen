@@ -26,6 +26,14 @@ and reaches the GPU box over Tailscale.
                           # patch, builds both binaries
     ./bin/selftest.sh     # proves the whole chain with a fake backend, no GPU
 
+On the GPU box you only need the backend, and the nanocodex build is the slow
+half of bootstrap (heavy dependency tree, several minutes):
+
+    SKIP_NANOCODEX_BUILD=1 ./bin/bootstrap.sh
+
+`bin/selftest.sh` needs both binaries, so it only runs where nanocodex was
+built — which is the machine the agent actually runs on.
+
 `nanocodex/` is deliberately **not** committed — it is a 75MB third-party tree.
 Bootstrap reconstructs it from the pin
 (`c6b1e2f39493c316aa15e972dcbdb9da32d57c6b`, nanocodex 0.5.0, 2026-08-20). If
