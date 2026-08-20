@@ -199,6 +199,10 @@ something demonstrably needs them.
   There is no analytics SDK anywhere in the tree — no PostHog, Segment,
   Mixpanel, Sentry — and OTLP export is inert unless you point it somewhere
   yourself. The MCP defaults were the only background egress.
+- **The stock system prompt had a dead 29% in it.** Upstream's `# Using skills`
+  section told the model to consult an "Available skills" list that is never
+  populated here. Removed from `nanocodex/crates/nanocodex-oai-api/prompts/system.md`;
+  the wire prompt went 18,806 -> 14,046 chars. What remains is still ~38% tone.
 - **`--reasoning-format deepseek` is not optional.** It routes `<think>` into
   `reasoning_content`, which is the field the shim maps to
   `response.reasoning_text.delta`. On the default `auto`, thinking can land in

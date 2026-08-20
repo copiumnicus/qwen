@@ -6,6 +6,7 @@
 //! the reply back as the Responses events Nanocodex parses.
 
 pub mod error;
+pub mod search;
 pub mod stream;
 pub mod translate;
 pub mod wire;
@@ -41,6 +42,10 @@ pub struct AppState {
     pub backend_api_key: Option<String>,
     /// Replaces the model identifier from the request.
     pub model: Option<String>,
+    /// Search provider endpoint backing `/v1/alpha/search`.
+    pub search_url: String,
+    /// Result references so `open` can resolve an id from an earlier search.
+    pub refs: crate::search::RefStore,
 }
 
 
@@ -63,6 +68,9 @@ impl AppState {
             backend_url: backend_url.trim_end_matches('/').to_owned(),
             backend_api_key,
             model,
+            search_url: std::env::var("SHIM_SEARCH_URL")
+                .unwrap_or_else(|_| String::from("https://lite.duckduckgo.com/lite/")),
+            refs: crate::search::RefStore::default(),
         })
     }
 }
@@ -73,6 +81,9 @@ pub fn app(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/v1/models", get(models))
         .route("/v1/responses", post(responses))
+        // Nanocodex's web_search tool posts here. Unimplemented, it 404s on
+        // every call and the model wastes turns finding that out.
+        .route("/v1/alpha/search", post(crate::search::search))
         .with_state(state)
 }
 pub async fn health() -> Json<Value> {

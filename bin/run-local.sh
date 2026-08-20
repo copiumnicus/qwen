@@ -40,6 +40,10 @@ kill_by_exe() {
   for entry in /proc/[0-9]*; do
     pid="${entry#/proc/}"
     exe="$(readlink "$entry/exe" 2>/dev/null)" || continue
+    # A rebuilt binary leaves the old process pointing at a deleted inode, and
+    # the kernel appends " (deleted)" to the link. Without this, --stop silently
+    # fails to stop anything you rebuilt since starting it.
+    exe="${exe% (deleted)}"
     [ "$exe" = "$target" ] || continue
     kill "$pid" 2>/dev/null || continue
     found=1

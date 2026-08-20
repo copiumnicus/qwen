@@ -131,13 +131,22 @@ that `--browser` is **not** off by default — see Network below.
 Worth separating, because only one of them works here and it is not the one
 named "web search".
 
-**`--web-search` is OpenAI-hosted and broken locally.** The tool posts to
-`{api_base}/alpha/search` (`nanocodex-oai-api/src/openai/config.rs:88`) with
-your OpenAI credentials. The shim does not implement that path, so it returns
-**404** every time. That is worse than disabled: the model tries, fails, and
-spends calls finding out. One observed turn burned six tool calls on 404s
-before answering from memory. It is off in `config/nanocodex.env` for that
-reason, not out of caution.
+**`--web-search` now works.** It posts to `{api_base}/alpha/search`
+(`nanocodex-oai-api/src/openai/config.rs:88`), which used to 404 — worse than
+disabled, since the model tried and burned calls finding out. The shim now
+implements that endpoint (`qwen-responses-shim/src/search.rs`), backed by
+DuckDuckGo lite with no API key. Override the provider with `SHIM_SEARCH_URL`.
+
+Supported commands: `search_query` (returns ranked hits with `turn0search0`
+style reference ids), `open` (fetch a ref or a URL as numbered plain text), and
+`find` (grep inside a fetched page). Everything else in OpenAI's `web.run`
+envelope — `finance`, `weather`, `sports`, `image_query`, `click` — answers
+with a plain note saying it is unimplemented and to use the shell instead.
+
+The tool reaches the model as `web__run`, not `web_search`: it is namespaced
+`web.run` and the shim flattens namespaces. Call it as
+`tools.web__run({"search_query":[{"q":"..."}]})`. The model will often reach for
+`curl` through `exec_command` anyway, which also works.
 
 **`--browser` is local and real**, a Brave/Chromium instance exposed to Code
 Mode as `tools.browser`. It is *not* off by default — it auto-detects. No
@@ -162,7 +171,7 @@ only worth it for JS-rendered pages or logged-in sessions.
 |---|---|---|---|
 | `--mcp-defaults` | `NANOCODEX_MCP_DEFAULTS` | **`false`** (fork) | upstream `true` registers five third-party MCP servers |
 | `--mcp-codex-config` | `NANOCODEX_MCP_CODEX_CONFIG` | `false` | loads Codex's MCP config |
-| `--web-search` | `NANOCODEX_WEB_SEARCH` | `false` | OpenAI-hosted; **404s against this stack** — see above |
+| `--web-search` | `NANOCODEX_WEB_SEARCH` | **`true`** | served locally by the shim; see above |
 | `--image-generation` | `NANOCODEX_IMAGE_GENERATION` | `false` in our env | OpenAI-hosted |
 | `--browser` | `NANOCODEX_BROWSER` | **`chromium`** | *not* off by default: prefers Brave, falls back to any Chromium-family browser, disables only when none is installed. Where one exists, Code Mode gets `tools.browser` and the agent can reach the network. `=none` to disable |
 | `--api-key` | `NANOCODEX_API_KEY` | — | **never `OPENAI_API_KEY`** — a discovered `~/.codex/auth.json` outranks it and rejects the model-ID override |
@@ -235,6 +244,7 @@ one agent; MTP off with `--parallel` high for many.
 | shim backend | `SHIM_BACKEND_URL` | `http://127.0.0.1:8001/v1` |
 | shim model override | `SHIM_MODEL` | — |
 | shim connect timeout | `SHIM_CONNECT_TIMEOUT_SECS` | `30` |
+| search provider | `SHIM_SEARCH_URL` | `https://lite.duckduckgo.com/lite/` |
 | agent endpoint | `OPENAI_API_BASE_URL` / `QWEN_CHAT_API_BASE` | `…:8787/v1` |
 | transport | `NANOCODEX_RESPONSES_TRANSPORT` | `https` — nothing local implements the WebSocket |
 | websocket warmup | `NANOCODEX_WEBSOCKET_WARMUP` | `false` |
