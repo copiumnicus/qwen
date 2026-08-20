@@ -152,14 +152,33 @@ async fn run_query(state: &AppState, query: &str, turn: usize) -> Result<String,
         .send()
         .await
         .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("search provider returned {}", response.status()));
-    }
+    let status = response.status();
     let body = response.text().await.map_err(|error| error.to_string())?;
+
+    // A free endpoint rate-limits, and it does so with a 200-ish page rather
+    // than an error status: DuckDuckGo answers 202 with a challenge page. Left
+    // undetected that parses to zero hits and reads to the model as "this topic
+    // has no coverage", which is a far more damaging thing to tell an agent
+    // than "the search failed".
+    let blocked = status.as_u16() == 202
+        || ["captcha", "unusual traffic", "anomaly"]
+            .iter()
+            .any(|marker| body.to_lowercase().contains(marker));
+    if blocked {
+        tracing::warn!(%status, query, "search provider refused the request");
+        return Err(String::from(
+            "the search provider refused this request (rate limited or challenged).              This is a transport failure, not an absence of results: do not conclude              anything about the topic from it. Retry later, fetch a URL directly with              the shell, or set SHIM_SEARCH_URL to a provider with an API key.",
+        ));
+    }
+    if !status.is_success() {
+        return Err(format!("search provider returned {status}"));
+    }
 
     let hits = parse_results(&body);
     if hits.is_empty() {
-        return Ok(format!("No results for {query:?}."));
+        return Ok(format!(
+            "No results parsed for {query:?}. The provider answered normally, so this              is most likely genuinely empty -- but if it repeats across unrelated              queries, suspect the response format changed."
+        ));
     }
     let mut out = format!("Search results for {query:?}:\n");
     for (index, (url, title, snippet)) in hits.iter().take(10).enumerate() {

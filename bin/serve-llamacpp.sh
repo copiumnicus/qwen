@@ -11,6 +11,23 @@ MMPROJ="${MMPROJ:-$MODEL_DIR/mmproj-Qwen3.8-27B-Uncensored-OrcaRouter-F16.gguf}"
 TEMPLATE="${TEMPLATE:-$MODEL_DIR/qwen3.8-fixed.jinja}"   # froggeric fixed template
 CTX_SIZE="${CTX_SIZE:-131072}"
 
+# Loopback by default. To reach this backend from another machine, bind to the
+# tailnet address rather than 0.0.0.0: llama-server has no authentication, so
+# 0.0.0.0 hands anyone on the network an unauthenticated inference endpoint that
+# can also drive a GPU to saturation.
+#
+#   SERVE_HOST=tailscale ./bin/serve-llamacpp.sh    bind the tailnet IP
+#   SERVE_HOST=10.x.y.z  ./bin/serve-llamacpp.sh    bind an explicit address
+SERVE_HOST="${SERVE_HOST:-127.0.0.1}"
+if [ "$SERVE_HOST" = "tailscale" ]; then
+  SERVE_HOST="$(tailscale ip -4 2>/dev/null | head -1)" || true
+  [ -n "$SERVE_HOST" ] || {
+    printf '\033[1;31merror:\033[0m no tailscale IPv4 address.\n' >&2
+    printf '       Run `sudo tailscale up` first; the daemon is installed but logged out.\n' >&2
+    exit 1
+  }
+fi
+
 # The vision tower is optional and unused by the agent loop. Mounting a missing
 # file aborts startup, so only pass --mmproj when the projector is really there.
 vision=()
@@ -23,7 +40,7 @@ fi
 exec "$LLAMA_SERVER" \
   --model "$MODEL" \
   --alias qwen3.8-27b \
-  --host 127.0.0.1 --port 8001 \
+  --host "$SERVE_HOST" --port 8001 \
   --n-gpu-layers 99 \
   --ctx-size "$CTX_SIZE" \
   --flash-attn on \
