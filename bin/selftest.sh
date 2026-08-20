@@ -6,8 +6,20 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
-STUB_PORT=9911
-SHIM_PORT=8787
+
+# Ask the OS for free ports rather than hardcoding them. The fixed 8787 used to
+# collide with a live stack from bin/run-local.sh, and the failure was nasty:
+# the health probe was answered by the *real* shim, so the selftest quietly ran
+# against the GPU instead of the stub it is supposed to be proving.
+free_port() {
+  python3 -c 'import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()'
+}
+STUB_PORT="$(free_port)"
+SHIM_PORT="$(free_port)"
 CANARY="Hello from the local Qwen backend."
 STUB_PID=""
 SHIM_PID=""

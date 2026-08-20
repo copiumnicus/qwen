@@ -6,18 +6,29 @@ Nanocodex speaks. Both bind to loopback; Tailscale carries them off the box.
 
 ## 1. Stage the model (on the GPU box)
 
-    hf auth login                      # the orcarouter repo is gated (auto-approve)
-    mkdir -p /srv/models/qwen3.8-27b-uncensored
-    hf download orcarouter/Qwen3.8-27B-Uncensored-GGUF \
-      Qwen3.8-27B-Uncensored-Q5_K_M.gguf \
-      mmproj-Qwen3.8-27B-Uncensored-f16.gguf \
-      --local-dir /srv/models/qwen3.8-27b-uncensored
+`orcarouter/Qwen3.8-27B-Uncensored-GGUF` is gated and needs a logged-in HF
+token. The ungated mirror below carries the same OrcaRouter weights pinned to
+source revision `21411e35`, so it needs no account at all — and it is the one
+this repo has actually been run against. Plain `curl`, no `hf` CLI:
+
+    MODEL_DIR=/srv/models/qwen3.8-27b-uncensored
+    mkdir -p "$MODEL_DIR"
+    BASE=https://huggingface.co/chimingw/Qwen3.8-27B-Uncensored-OrcaRouter-GGUF/resolve/main
+
+    curl -L -C - --retry 5 -o "$MODEL_DIR/Qwen3.8-27B-Uncensored-OrcaRouter-Q5_K_M.gguf" \
+      "$BASE/Qwen3.8-27B-Uncensored-OrcaRouter-Q5_K_M.gguf"       # 18.2GiB
+
+    # Verify it. The repo publishes SHA256SUMS.txt; this is the Q5_K_M line.
+    cd "$MODEL_DIR" && echo "0e42ef33bcf9974730119fa59ff6b065fdd52080a664728afa0902cb358a301b  Qwen3.8-27B-Uncensored-OrcaRouter-Q5_K_M.gguf" | sha256sum -c -
 
     # The official Qwen template breaks tool calling in llama.cpp's C++ Jinja.
-    hf download froggeric/Qwen-Fixed-Chat-Templates --include '*qwen3.8*' \
-      --local-dir /srv/models/qwen3.8-27b-uncensored
-    mv /srv/models/qwen3.8-27b-uncensored/*qwen3.8*.jinja \
-       /srv/models/qwen3.8-27b-uncensored/qwen3.8-fixed.jinja
+    curl -L -o "$MODEL_DIR/qwen3.8-fixed.jinja" \
+      https://huggingface.co/froggeric/Qwen-Fixed-Chat-Templates/resolve/main/chat_template.jinja
+
+The MTP speculative head is embedded in that GGUF (`blk.64.nextn.*`), so there
+is no separate draft model to fetch. The vision projector is a separate
+`AUX/mmproj-...-F16.gguf` in the same repo; it is not downloaded here and the
+agent loop does not use it.
 
 ## 2. Bring the stack up
 

@@ -21,7 +21,7 @@ services:
               count: 1
               capabilities: [gpu]
     command: >
-      --model /models/${MODEL_FILE:-Qwen3.8-27B-Uncensored-Q5_K_M.gguf}
+      --model /models/${MODEL_FILE:-Qwen3.8-27B-Uncensored-OrcaRouter-Q5_K_M.gguf}
       --alias ${MODEL_ALIAS:-qwen3.8-27b}
       --host 0.0.0.0 --port 8001
       --n-gpu-layers 99
@@ -32,8 +32,11 @@ services:
       --no-context-shift
       --cache-ram 16384
       --parallel 1
-      --spec-type draft-mtp --spec-draft-n-max 2
+      --spec-type draft-mtp --spec-draft-n-max ${SPEC_DRAFT_N_MAX:-6}
       --jinja --chat-template-file /models/${CHAT_TEMPLATE:-qwen3.8-fixed.jinja}
+      --reasoning-format deepseek
+      --reasoning-budget 4096
+      --no-mmproj
       --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0
       --presence-penalty 0.0 --repeat-penalty 1.0
       --metrics

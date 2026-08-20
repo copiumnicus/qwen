@@ -1,11 +1,35 @@
-# Reconstructed by bin/bootstrap.sh from patches/ — not vendored.
-/nanocodex/
+# nanocodex/ is a vendored fork, committed on purpose — see nanocodex/FORK.md.
+# Its own .gitignore covers its build dirs; `target/` below catches the rest.
 
+# Build output.
 target/
-deploy/.env
+*.rs.bk
 
-# Model weights and templates are fetched, never committed.
+# Secrets and per-machine configuration. The .example files are the templates
+# that *are* committed; only the real ones are ignored.
+.env
+.env.*
+!.env.example
+!*.env.example
+*.local
+*.local.*
+.hf_token
+hf_token*
+
+# Model weights, projectors, drafters, and chat templates are fetched by
+# bin/ and deploy/, never committed. A single GGUF here is ~18GB.
 *.gguf
 *.jinja
+/models/
 
+# Run-time noise: logs, scratch, and anything a demo run leaves behind.
+*.log
+__pycache__/
+*.py[cod]
+
+# Editors and OS.
+.vscode/
+.idea/
+*.swp
+*~
 .DS_Store

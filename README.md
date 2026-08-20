@@ -93,11 +93,17 @@ outranks the latter, and the model-ID override is rejected under ChatGPT auth.
 
 ## Which model, exactly
 
-`orcarouter/Qwen3.8-27B-Uncensored-GGUF`, file `Qwen3.8-27B-Uncensored-Q5_K_M.gguf`
-(~20GB, leaves room for a 128k KV cache on 32GB). Refusal drops from 64–99% to
-0–6% with capability within ±1.3 points, and it is the only abliterated family
-that also ships FP8/NVFP4 for vLLM. The repo is gated on auto-approve, so
-`hf auth login` and accept once.
+The OrcaRouter abliteration of Qwen3.8-27B at Q5_K_M (18.2GiB, leaving room for
+a 128k KV cache on 32GB). Refusal drops from 64–99% to 0–6% with capability
+within ±1.3 points, and it is the only abliterated family that also ships
+FP8/NVFP4 for vLLM.
+
+`orcarouter/Qwen3.8-27B-Uncensored-GGUF` is gated on auto-approve, so it needs
+`hf auth login` and a one-time accept. To skip the account entirely, use the
+ungated mirror `chimingw/Qwen3.8-27B-Uncensored-OrcaRouter-GGUF` — same weights
+pinned to source revision `21411e35`, re-quantized from OrcaRouter's own F16
+GGUF and published with `SHA256SUMS.txt`. That mirror is what this repo has
+been run against; `deploy/README.md` has the exact `curl` and the checksum.
 
 Avoid any heretic-llm build of this model: that tool only edits `o_proj` and
 `down_proj`, which misses `linear_attn.out_proj` across the 48 Gated DeltaNet

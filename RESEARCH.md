@@ -58,9 +58,169 @@ Measured on RTX 5090 32GB, single stream, `--spec-type draft-mtp`:
 | vLLM NVFP4 + MTP-3 | - | ~160 t/s | 3 | - |
 | vLLM NVFP4 + DSpark drafter | 88.5 t/s | 180.3 t/s | dynamic | +104% |
 
-Draft acceptance 0.50-0.95. n-max=2 is the sweet spot on 24-32GB cards.
-`--parallel 1` is required — the speculative win is gone by `--parallel 4`.
-MTP costs ~1-3GB VRAM.
+Draft acceptance 0.50-0.95. `--parallel 1` is required — the speculative win
+is gone by `--parallel 4`. MTP costs ~1-3GB VRAM.
+
+The table above is community-reported. **The numbers below are measured on this
+box** (2026-08-20), and they do not agree with it: llama.cpp build 10540
+(`07822bddf`, CUDA sm_120), `Qwen3.8-27B-Uncensored-OrcaRouter-Q5_K_M`,
+131072 ctx, q8_0 KV, `--parallel 1`. Greedy decode, fixed seeds, five samples
+per config, 300 tokens each; the spread within a config was under 1%.
+
+| `--spec-draft-n-max` | decode | vs no speculation | draft acceptance | mean accepted len |
+|---|---|---|---|---|
+| off | 68.7 t/s | - | - | - |
+| 2 | 98.9 t/s | 1.44x | 0.76 | 2.51 |
+| 3 | 109.9 t/s | 1.60x | 0.70 | 3.08 |
+| 4 | 93.3 t/s | 1.36x | 0.58 | 3.32 |
+| **6** | **145.7 t/s** | **2.12x** | 0.53 | 4.14 |
+| 8 | 127.1 t/s | 1.85x | 0.37 | 3.94 |
+
+So n-max=6 wins on this card, not the widely repeated 2 — which lands only
+1.44x. The curve is **not monotonic**: the dip at 4 reproduced across all five
+samples and is not thermal (the faster 6 and 8 ran after it). Acceptance rate
+falls as the draft deepens while throughput still climbs, so acceptance alone
+does not pick the setting — tokens per target forward pass does. Tune this by
+measuring; it is a kernel-shape effect and it will move with the llama.cpp
+build and the quant.
+
+Prefill and cache behaviour, same box: cold prefill of a ~9k-token agent
+prompt runs at ~2950 t/s (3.0s). Inside a nanocodex session the prefix cache
+then absorbs almost all of it — subsequent turns re-evaluate only 22-484
+tokens, so after the first call an agent turn is decode-bound, not
+prefill-bound. VRAM with everything resident: 24.6GiB of 31.8GiB.
+
+### The ceiling, from first principles
+
+Decode is memory-bandwidth bound: every token streams the weights once. So the
+ceiling is bandwidth divided by bytes-read-per-pass, and both terms are
+measurable rather than guessable.
+
+**Bandwidth.** The 5090 is 512-bit GDDR7 at 14001 MHz = 28 Gbps/pin =
+**1792 GB/s** on paper. A pure-read CUDA kernel over a 4GiB buffer on this card
+sustains **1677 GB/s**, or 93.6% of that. 1677 is the honest numerator.
+
+**Bytes per pass.** Taken from the GGUF's own tensor offsets, Q5_K_M:
+
+| category | size | read when |
+|---|---|---|
+| trunk (`blk.0-63`) | 17.303 GB | every target pass |
+| `output` / lm_head | 1.043 GB | every target pass *and* every draft token |
+| `token_embd` | 0.874 GB | one row per token, negligible |
+| MTP head (`blk.64.nextn`) | 0.305 GB | every draft token |
+
+So a target forward pass reads **18.346 GB** and an MTP draft token reads
+**1.348 GB**.
+
+**The ceilings that follow:**
+
+    non-speculative:  1677 / 18.346                  =  91.4 tok/s
+    speculative:      L x 1677 / (n x 1.348 + 18.346)
+
+where `L` is tokens produced per target pass (llama.cpp's `mean len`). With
+measured `L`, that predicts n=6 as the optimum — which is what the sweep found
+independently:
+
+| n | predicted ceiling | measured | fraction |
+|---|---|---|---|
+| 2 | 200.0 t/s | 98.9 | 49% |
+| 3 | 230.7 t/s | 109.9 | 48% |
+| 4 | 234.5 t/s | 93.3 | 40% |
+| **6** | **273.4 t/s** | **145.7** | 53% |
+| 8 | 226.8 t/s | 127.1 | 56% |
+
+Non-speculative hits 68.7 of a 91.4 ceiling — **75% of roofline**, which is
+about what a well-tuned llama.cpp achieves. Compute is nowhere near binding:
+~54 GFLOP/token against ~150 TFLOPS effective is ~2800 tok/s, some 30x past
+where bandwidth stops us.
+
+**Where the missing half goes.** Model the cycle with a big target pass near
+peak bandwidth (75%) and small draft passes far from it (~40%, they are
+latency-bound, not bandwidth-bound):
+
+    target verify pass  14.59 ms   55% of the cycle
+    6 draft passes      12.06 ms   45% of the cycle
+    -> 162 tok/s predicted, 147.6 measured
+
+That is the real structural finding: **the draft chain burns 45% of every cycle
+re-reading the 1.043 GB lm_head six times.** Deeper drafting is not free, which
+is exactly why the n curve turns over.
+
+### Things that did not work
+
+Measured, and kept here so nobody re-runs them hopefully:
+
+- **Q4_K_M is not faster.** Bandwidth says it should be 16% quicker
+  (15.821 vs 18.346 GB/pass). It delivered +7% unspeculated (73.6 vs 68.7) and
+  was *slower* with MTP (145.3 vs 147.6), because its kernels reach a lower
+  fraction of roofline (69% vs 75%) and draft acceptance falls (0.51 vs 0.56).
+  Pay the quality cost for nothing. Stay on Q5_K_M.
+- **Confidence gating (`--spec-draft-p-min`) is already optimal at its 0.0
+  default.** Community data across 53 GPUs finds gating helps bandwidth-starved
+  cards and hurts fast ones; our own sweep agrees from the other direction, in
+  that the *lowest*-acceptance config (n=6, 0.53) is the *fastest*. Acceptance
+  rate is a vanity metric here; tokens per target pass is the thing.
+- **DFlash2 is the right idea on the wrong branch.** A block-diffusion drafter
+  that proposes a whole block in one pass is precisely what the cycle breakdown
+  above asks for. It needs unmerged PR #27342, and on that branch it does beat
+  MTP by 12.7% (92.5 vs 82.1 t/s). But the branch's decode path is itself far
+  slower than master -- 11.9-12.6 ms/token versus master's 6.0-7.8, with
+  *identical* prefill (~3100 t/s), so it is a decode regression and not a build
+  or clock artifact. Net effect of switching today is about -37%. Revisit when
+  #27342 lands on master.
+
+### One stream or many: throughput scales, latency does not
+
+Whether two agents can each have the full single-stream rate. They cannot, but
+the aggregate does grow, because a batch of P sequences reads the weights
+*once* per step and amortizes the cost that dominates decode.
+
+Short prompts, `ignore_eos`, 400 tokens per stream, so every stream is resident
+for the whole window:
+
+| streams | MTP on: per-stream / aggregate | MTP off: per-stream / aggregate |
+|---|---|---|
+| 1 | 107.1 / 100.8 t/s | 68.3 / 65.9 t/s |
+| 2 | 91.9 / 167.6 (1.66x) | 55.1 / 106.3 (1.61x) |
+| 4 | 65.2 / 230.1 (2.28x) | 39.1 / 150.6 (2.29x) |
+| 8 | 47.3 / 300.9 (2.99x) | 40.5 / 304.4 (4.62x) |
+
+Two agents keep about 86% of solo speed each and 1.66x the total. Note the
+crossover: speculation is worth 1.53x at one stream and worth **nothing by
+eight** (300.9 vs 304.4) -- batching already amortizes the weight read that
+speculation was buying, so the two techniques compete for the same win. Serve
+one agent fast with MTP on; serve a fleet with MTP off and `--parallel` high.
+
+(The P=1 baseline here is below the tuned 147 t/s because these are ~10-token
+prompts with forced 400-token continuations; short context and runaway text
+both lower acceptance. The scaling ratios are the point, not the absolutes.)
+
+### Speed vs context depth
+
+Peak throughput is not what an agent gets: the loop lives at 9k+ tokens and
+grows from there. Same box, n-max=6, greedy, 200 tokens out, unique prefix per
+row so the prefix cache does not serve the prefill:
+
+| context | decode | prefill | draft acceptance |
+|---|---|---|---|
+| 82 | 130.5 t/s | 531 t/s | 0.45 (len 3.67) |
+| 2,310 | 138.7 t/s | 2827 t/s | 0.49 (len 3.90) |
+| 9,174 | 147.4 t/s | 3163 t/s | 0.55 (len 4.30) |
+| 18,312 | 129.1 t/s | 3135 t/s | 0.47 (len 3.83) |
+| 36,600 | 126.8 t/s | 2904 t/s | 0.53 (len 4.12) |
+| 73,176 | 101.8 t/s | 2253 t/s | 0.48 (len 3.83) |
+| 102,888 | 85.3 t/s | 1871 t/s | 0.43 (len 3.55) |
+
+Decode *peaks* around 9k rather than at minimum context — a near-empty context
+drafts worse (acceptance 0.45 vs 0.55) and fixed per-pass overhead dominates.
+From there it decays smoothly to ~58% of peak at 100k. Losing roughly half your
+speed by the time the window is full is the cost of a long agent session.
+
+The table above is greedy. Under the sampling the agent actually runs
+(`--temp 1.0 --top-p 0.95 --top-k 20`), acceptance falls and so does speed —
+at 9k context, 152.7/153.2 t/s greedy versus 131.5/134.1 t/s sampled, about a
+13% penalty. **~130 t/s is the honest number for a working agent turn**, not
+the 145.7 headline.
 
 Quant fit on 32GB (weights only): Q4_K_M 16.8-17.1GB, Q5_K_M ~19.8GB,
 Q6_K 21.3-22.9GB, Q8_0 27-29GB, BF16 ~52GiB. Q5_K_M or Q6_K + q8_0 KV at
