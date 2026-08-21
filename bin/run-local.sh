@@ -20,12 +20,25 @@ RUN_DIR="${XDG_RUNTIME_DIR:-/tmp}/qwen-nanocodex"
 BACKEND_PORT=8001
 SHIM_PORT=8787
 
+# llama-server binds one address. When SERVE_HOST moves it off loopback, the
+# shim has to follow or it keeps dialling 127.0.0.1 and finds nothing.
+BACKEND_HOST="${SERVE_HOST:-127.0.0.1}"
+if [ "$BACKEND_HOST" = "tailscale" ]; then
+  BACKEND_HOST="$(tailscale ip -4 2>/dev/null | head -1)" || true
+fi
+[ -n "$BACKEND_HOST" ] || BACKEND_HOST=127.0.0.1
+
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 mkdir -p "$RUN_DIR"
 
-healthy() { curl -sf --max-time 2 "http://127.0.0.1:$1/health" >/dev/null 2>&1; }
+# The backend may be off loopback; the shim never is.
+healthy() {
+  local host=127.0.0.1
+  [ "$1" = "$BACKEND_PORT" ] && host="$BACKEND_HOST"
+  curl -sf --max-time 2 "http://$host:$1/health" >/dev/null 2>&1
+}
 
 # Kill by resolved executable, read out of /proc.
 #
@@ -101,7 +114,7 @@ wait_healthy() {
 if healthy "$BACKEND_PORT"; then
   log "backend already up on :$BACKEND_PORT"
 else
-  log "starting llama.cpp on :$BACKEND_PORT (loading weights takes a moment)"
+  log "starting llama.cpp on $BACKEND_HOST:$BACKEND_PORT (loading weights takes a moment)"
   nohup "$REPO_ROOT/bin/serve-llamacpp.sh" >"$RUN_DIR/llama-server.log" 2>&1 &
   # serve-llamacpp.sh execs llama-server, so this pid is the server itself.
   wait_healthy "$BACKEND_PORT" "the backend" "$RUN_DIR/llama-server.log" "$!" 600
@@ -110,7 +123,7 @@ fi
 
 if [ "$CHAT_MODE" = 1 ] && [ "$CHAT_PLAIN" = 1 ]; then
   log "plain chat: bare model on :$BACKEND_PORT, no agent"
-  exec "$CHAT_BIN" --api-base "http://127.0.0.1:$BACKEND_PORT/v1" \
+  exec "$CHAT_BIN" --api-base "http://$BACKEND_HOST:$BACKEND_PORT/v1" \
        --model "${MODEL_ALIAS:-qwen3.8-27b}" "$@"
 fi
 
@@ -119,7 +132,7 @@ if healthy "$SHIM_PORT"; then
 else
   log "starting the shim on :$SHIM_PORT"
   SHIM_LISTEN="127.0.0.1:$SHIM_PORT" \
-  SHIM_BACKEND_URL="http://127.0.0.1:$BACKEND_PORT/v1" \
+  SHIM_BACKEND_URL="http://$BACKEND_HOST:$BACKEND_PORT/v1" \
   SHIM_MODEL="${MODEL_ALIAS:-qwen3.8-27b}" \
   RUST_LOG="${RUST_LOG:-qwen_responses_shim=info}" \
     nohup "$SHIM_BIN" >"$RUN_DIR/shim.log" 2>&1 &
