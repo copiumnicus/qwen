@@ -253,6 +253,15 @@ impl<F> OpenAiBuilder<F> {
         self
     }
 
+    /// Speaks chat completions to the backend instead of the Responses API.
+    ///
+    /// For self-hosted servers that implement `/chat/completions` only.
+    #[must_use]
+    pub const fn chat_completions(mut self, enabled: bool) -> Self {
+        self.config.chat_completions = enabled;
+        self
+    }
+
     /// Replaces the standard `OpenAI` API base URL.
     #[must_use]
     pub fn api_base_url(mut self, url: impl Into<String>) -> Self {

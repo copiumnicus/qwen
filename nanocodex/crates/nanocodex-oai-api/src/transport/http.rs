@@ -24,6 +24,12 @@ pub(crate) struct ResponsesHttpStream {
     response: reqwest::Response,
     decoder: SseDecoder,
     ended: bool,
+    /// Present when the backend speaks chat completions: folds its chunks back
+    /// into Responses events so everything above this sees one dialect.
+    chat: Option<crate::chat::stream::Accumulator>,
+    /// Events already produced but not yet handed out, since one chat chunk can
+    /// yield several Responses events.
+    pending: std::collections::VecDeque<String>,
 }
 
 pub(crate) struct HttpMetadata {
@@ -43,8 +49,21 @@ impl ResponsesHttp {
         session_id: &str,
         turn_state: Option<&str>,
         request: &EncodedRequest,
+        chat_completions: bool,
     ) -> Result<(ResponsesHttpStream, HttpMetadata), ResponsesError> {
-        let endpoint = format!("{}/responses", api_base_url.trim_end_matches('/'));
+        let base = api_base_url.trim_end_matches('/');
+        // A chat-completions backend needs the request reshaped before it goes
+        // out, and an accumulator ready to reshape the reply on the way back.
+        let (endpoint, body, accumulator) = if chat_completions {
+            let (body, accumulator) = prepare_chat_request(request)?;
+            (format!("{base}/chat/completions"), body, Some(accumulator))
+        } else {
+            (
+                format!("{base}/responses"),
+                request.raw().get().to_owned(),
+                None,
+            )
+        };
         let mut builder = self
             .client
             .post(endpoint)
@@ -59,7 +78,7 @@ impl ResponsesHttp {
                 header::USER_AGENT,
                 concat!("nanocodex/", env!("CARGO_PKG_VERSION")),
             )
-            .body(request.raw().get().to_owned());
+            .body(body);
         if let Some(account_id) = auth.account_id() {
             builder = builder.header("ChatGPT-Account-ID", account_id);
         }
@@ -92,6 +111,13 @@ impl ResponsesHttp {
         };
         Ok((
             ResponsesHttpStream {
+                pending: accumulator
+                    .as_ref()
+                    .map(|accumulator| {
+                        std::collections::VecDeque::from([accumulator.created_event().to_string()])
+                    })
+                    .unwrap_or_default(),
+                chat: accumulator,
                 response,
                 decoder: SseDecoder::default(),
                 ended: false,
@@ -114,13 +140,39 @@ impl ResponsesHttpStream {
 
     async fn next_text(&mut self) -> Result<ReceivedText, ResponsesError> {
         loop {
-            if let Some(text) = self.decoder.next()? {
+            if let Some(text) = self.pending.pop_front() {
                 return Ok(ReceivedText {
                     text: Utf8Bytes::from(text),
                     received_ns: monotonic_now_ns(),
                 });
             }
+            if let Some(text) = self.decoder.next()? {
+                let Some(accumulator) = self.chat.as_mut() else {
+                    return Ok(ReceivedText {
+                        text: Utf8Bytes::from(text),
+                        received_ns: monotonic_now_ns(),
+                    });
+                };
+                // A chunk the backend sends mid-stream that we cannot parse is
+                // noise, not a failure: keep reading rather than killing a turn.
+                if let Ok(chunk) = serde_json::from_str(&text) {
+                    for event in accumulator.push(chunk) {
+                        self.pending.push_back(event.to_string());
+                    }
+                }
+                continue;
+            }
             if self.ended {
+                // The chat stream ends without a terminal Responses event, so
+                // synthesise the closing ones from what was accumulated.
+                if let Some(accumulator) = self.chat.take() {
+                    for event in accumulator.finish() {
+                        self.pending.push_back(event.to_string());
+                    }
+                    if !self.pending.is_empty() {
+                        continue;
+                    }
+                }
                 return Err(ResponsesError::UnexpectedEnd);
             }
             if let Some(chunk) = self.response.chunk().await.map_err(map_http_error)? {
@@ -207,6 +259,30 @@ impl SseDecoder {
         self.bytes.truncate(remaining);
         self.cursor = 0;
     }
+}
+
+/// Reshapes an encoded Responses request into a chat-completions body.
+fn prepare_chat_request(
+    request: &EncodedRequest,
+) -> Result<(String, crate::chat::stream::Accumulator), ResponsesError> {
+    let parsed: crate::chat::wire::ResponsesRequest =
+        serde_json::from_str(request.raw().get()).map_err(|error| ResponsesError::ChatTranslate {
+            detail: format!("could not read the request for a chat backend: {error}"),
+        })?;
+    let model = parsed.model.clone();
+    let translated =
+        crate::chat::translate::translate(parsed, &model).map_err(|error| {
+            ResponsesError::ChatTranslate {
+                detail: format!("could not reshape the request for a chat backend: {error}"),
+            }
+        })?;
+    let body = serde_json::to_string(&translated.request).map_err(|error| {
+        ResponsesError::ChatTranslate {
+            detail: format!("could not encode the chat request: {error}"),
+        }
+    })?;
+    let id = format!("resp_{}", monotonic_now_ns());
+    Ok((body, crate::chat::stream::Accumulator::new(id, translated.registry)))
 }
 
 fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {

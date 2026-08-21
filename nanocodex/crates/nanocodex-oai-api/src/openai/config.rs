@@ -51,6 +51,13 @@ pub struct ModelConfig {
     pub websocket_url: String,
     /// Base URL used for HTTPS Responses calls and related endpoints.
     pub api_base_url: String,
+    /// Speak chat completions to the backend instead of the Responses API.
+    ///
+    /// Set for self-hosted servers such as llama.cpp, which implement
+    /// `/chat/completions` and not `/responses`. The request is reshaped and the
+    /// streamed reply is folded back into Responses events inside the
+    /// transport, so nothing above it needs to know.
+    pub chat_completions: bool,
     /// Embedding-host transport used by the standard WebAssembly client.
     #[cfg(any(target_family = "wasm", docsrs))]
     pub host_transport: Option<Arc<dyn crate::transport::host::HostTransport>>,
@@ -105,6 +112,7 @@ impl Default for ModelConfig {
             store_responses: false,
             websocket_url: "wss://api.openai.com/v1/responses".to_owned(),
             api_base_url: "https://api.openai.com/v1".to_owned(),
+            chat_completions: false,
             #[cfg(any(target_family = "wasm", docsrs))]
             host_transport: None,
             system_prompt: SYSTEM_PROMPT.into(),

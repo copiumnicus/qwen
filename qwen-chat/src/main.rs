@@ -80,6 +80,13 @@ pub struct Args {
     #[arg(long)]
     hide_tools: bool,
 
+    /// Speak chat completions to the backend instead of the Responses API.
+    ///
+    /// On by default: this stack points at llama.cpp, which has no
+    /// `/responses`. The translation happens inside nanocodex's transport.
+    #[arg(long, env = "NANOCODEX_CHAT_COMPLETIONS", default_value_t = true, action = clap::ArgAction::Set)]
+    chat_completions: bool,
+
     /// Expose the hosted web-search tool.
     ///
     /// Same default as nanocodex, and the same env var, so `config/nanocodex.env`
@@ -156,6 +163,7 @@ async fn run_agent(args: &Args, style: &Style) -> Result<(), ChatError> {
         .websocket_warmup(false)
         .thinking(thinking_from(&args.reasoning))
         .model_id_override(args.model.as_str())
+        .chat_completions(args.chat_completions)
         .api_base_url(args.api_base.as_str())
         .build()?;
 

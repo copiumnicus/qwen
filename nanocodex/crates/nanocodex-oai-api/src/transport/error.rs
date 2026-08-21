@@ -100,6 +100,12 @@ pub enum ResponsesError {
     /// A typed request could not be serialized.
     #[error("failed to encode a Responses WebSocket request")]
     EncodeRequest(#[source] serde_json::Error),
+    /// A request could not be reshaped for a chat-completions backend.
+    #[error("could not reshape the request for a chat-completions backend: {detail}")]
+    ChatTranslate {
+        /// What could not be reshaped, and why.
+        detail: String,
+    },
     /// An event's payload did not match the shape declared by its type.
     #[error("Responses API event did not match its declared type: {event}")]
     InvalidPayload {
@@ -238,6 +244,7 @@ impl ResponsesError {
             Self::InvalidJson(_) => "invalid_json",
             Self::UnexpectedBinary => "unexpected_binary",
             Self::EncodeRequest(_) => "encode_request",
+            Self::ChatTranslate { .. } => "chat_translate",
             Self::InvalidPayload { .. } => "invalid_payload",
             Self::Closed { .. } => "closed",
             Self::Api { event } if api_error_has_code(event, "previous_response_not_found") => {

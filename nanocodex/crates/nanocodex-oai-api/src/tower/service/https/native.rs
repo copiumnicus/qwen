@@ -141,6 +141,7 @@ async fn send_with_auth_recovery(
             session_id,
             turn_state.as_deref(),
             request,
+            service.config.chat_completions,
         )
         .await
     {
@@ -167,6 +168,7 @@ async fn send_with_auth_recovery(
                     session_id,
                     turn_state.as_deref(),
                     request,
+                    service.config.chat_completions,
                 )
                 .await
         }

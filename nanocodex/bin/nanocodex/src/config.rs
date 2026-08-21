@@ -140,6 +140,14 @@ pub(crate) struct AgentArgs {
     #[arg(long, env = "NANOCODEX_MODEL_ID_PREFIX")]
     model_id_prefix: Option<String>,
 
+    /// Speak chat completions to the backend instead of the Responses API.
+    ///
+    /// For self-hosted servers such as llama.cpp that implement
+    /// `/chat/completions` and not `/responses`. The translation happens inside
+    /// the transport, so no separate bridging service is needed.
+    #[arg(long, env = "NANOCODEX_CHAT_COMPLETIONS", default_value_t = false, action = ArgAction::Set)]
+    chat_completions: bool,
+
     /// On-wire model identifier for an OpenAI-compatible Responses backend.
     ///
     /// Replaces the identifier sent to the server, for example
@@ -349,6 +357,7 @@ impl AgentArgs {
         if let Some(identifier) = self.model_id.as_deref() {
             openai = openai.model_id_override(identifier);
         }
+        openai = openai.chat_completions(self.chat_completions);
         if mpp_enabled {
             openai = openai.max_attempts(NonZeroU32::MIN);
         }

@@ -36,6 +36,8 @@ pub mod tools;
 /// Generic Tower attempt, service, retry, and streamed-output contracts.
 #[cfg(feature = "client")]
 pub mod tower;
+#[cfg(feature = "client")]
+mod chat;
 /// Responses transport policy, errors, and connection statistics.
 #[cfg(feature = "client")]
 pub mod transport;

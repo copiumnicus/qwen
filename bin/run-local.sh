@@ -9,6 +9,7 @@
 #   ./bin/run-local.sh run "fix the bug"   one headless turn
 #   ./bin/run-local.sh --chat              plain chat with the model, no agent
 #   ./bin/run-local.sh --chat -p "hi"      one-shot chat
+#   ./bin/run-local.sh --serve             host backend + shim for other machines
 #   ./bin/run-local.sh --stop              stop the background services
 #
 # Both services are left running between invocations on purpose: loading 18GB
@@ -27,16 +28,17 @@ if [ "$BACKEND_HOST" = "tailscale" ]; then
   BACKEND_HOST="$(tailscale ip -4 2>/dev/null | head -1)" || true
 fi
 [ -n "$BACKEND_HOST" ] || BACKEND_HOST=127.0.0.1
+SHIM_HOST="$BACKEND_HOST"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 mkdir -p "$RUN_DIR"
 
-# The backend may be off loopback; the shim never is.
+# Both services follow SERVE_HOST, so probe each on the address it bound to.
 healthy() {
-  local host=127.0.0.1
-  [ "$1" = "$BACKEND_PORT" ] && host="$BACKEND_HOST"
+  local host="$BACKEND_HOST"
+  [ "$1" = "$SHIM_PORT" ] && host="$SHIM_HOST"
   curl -sf --max-time 2 "http://$host:$1/health" >/dev/null 2>&1
 }
 
@@ -80,6 +82,11 @@ AGENT_BIN="$REPO_ROOT/nanocodex/target/release/nanocodex"
 LLAMA_BIN="${LLAMA_SERVER:-$HOME/src/llama.cpp/build/bin/llama-server}"
 
 [ "${1:-}" = "--stop" ] && stop_all
+
+# Serve mode: bring up the backend and the shim, then get out of the way. No
+# agent runs here; other machines point their nanocodex or qwen-chat at us.
+SERVE_ONLY=0
+[ "${1:-}" = "--serve" ] && { SERVE_ONLY=1; shift; }
 
 # Chat mode drives the real agent, so it needs the shim exactly like the TUI
 # does. `--chat --plain` is the exception: that one bypasses the agent and talks
@@ -130,8 +137,8 @@ fi
 if healthy "$SHIM_PORT"; then
   log "shim already up on :$SHIM_PORT"
 else
-  log "starting the shim on :$SHIM_PORT"
-  SHIM_LISTEN="127.0.0.1:$SHIM_PORT" \
+  log "starting the shim on $SHIM_HOST:$SHIM_PORT"
+  SHIM_LISTEN="$SHIM_HOST:$SHIM_PORT" \
   SHIM_BACKEND_URL="http://$BACKEND_HOST:$BACKEND_PORT/v1" \
   SHIM_MODEL="${MODEL_ALIAS:-qwen3.8-27b}" \
   RUST_LOG="${RUST_LOG:-qwen_responses_shim=info}" \
@@ -150,9 +157,22 @@ set -a
 . "$REPO_ROOT/config/nanocodex.env"
 set +a
 
+if [ "$SERVE_ONLY" = 1 ]; then
+  printf '\n\033[1;32mserving\033[0m — point other machines at this box:\n\n'
+  name="$(tailscale status --json 2>/dev/null \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' \
+          2>/dev/null)" || true
+  [ -n "${name:-}" ] || name="$SHIM_HOST"
+  printf '  nanocodex / TUI:  export OPENAI_API_BASE_URL=http://%s:%s/v1\n' "$name" "$SHIM_PORT"
+  printf '  qwen-chat:        export QWEN_CHAT_API_BASE=http://%s:%s/v1\n' "$name" "$SHIM_PORT"
+  printf '  raw chat API:     http://%s:%s/v1\n\n' "$name" "$BACKEND_PORT"
+  printf '  logs: %s   stop: ./bin/run-local.sh --stop\n\n' "$RUN_DIR"
+  exit 0
+fi
+
 if [ "$CHAT_MODE" = 1 ]; then
   log "agent chat: the real nanocodex loop, via the shim on :$SHIM_PORT"
-  exec "$CHAT_BIN" --api-base "http://127.0.0.1:$SHIM_PORT/v1" \
+  exec "$CHAT_BIN" --api-base "http://$SHIM_HOST:$SHIM_PORT/v1" \
        --model "${MODEL_ALIAS:-qwen3.8-27b}" "$@"
 fi
 
