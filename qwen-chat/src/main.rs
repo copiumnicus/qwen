@@ -42,8 +42,12 @@ pub enum ChatError {
 #[derive(Debug, Parser)]
 #[command(name = "qwen-chat", version, about = "A REPL over the real Nanocodex agent")]
 pub struct Args {
-    /// Responses endpoint, i.e. the shim. Include the `/v1` suffix.
-    #[arg(long, env = "QWEN_CHAT_API_BASE", default_value = "http://127.0.0.1:8787/v1")]
+    /// Backend base URL, including the `/v1` suffix.
+    ///
+    /// Points straight at llama.cpp: the chat-completions translation happens
+    /// inside nanocodex's transport, so there is no bridging service to aim at.
+    /// Set QWEN_CHAT_API_BASE to reach a backend on another machine.
+    #[arg(long, env = "QWEN_CHAT_API_BASE", default_value = "http://127.0.0.1:8001/v1")]
     api_base: String,
 
     /// On-wire model identifier; must match llama.cpp's --alias.

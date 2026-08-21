@@ -114,6 +114,7 @@ loop does not use it.
     AGENT-LOOP.md             how the agent loop works, and where to hook
     CONFIG.md                 every knob, and the four that fail silently
     nanocodex/                vendored fork — see nanocodex/FORK.md
+    bin/install.sh            install qwen-chat + nanocodex to ~/.cargo/bin
     bin/run-local.sh          backend + shim + agent on one box
     bin/prove-parity.sh       asserts qwen-chat == nanocodex on the wire
     bin/verify-prompt-source.sh  proves prompts/system.md is the live prompt
